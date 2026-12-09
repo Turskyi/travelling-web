@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { onAuthStateChanged } from 'firebase/auth';
 import Link from 'next/link';
 import useSWR from 'swr';
 import useAppLanguage from '@/hooks/useAppLanguage';
 import useTravelTracker from '@/hooks/useTravelTracker';
+import {
+  cloudSignature,
+  determineAutoSyncAction,
+  localSignature,
+  normalize,
+  type CloudBackup,
+  type CloudCity,
+  type CloudCountry,
+} from '@/lib/autoSync';
 import {
   auth,
   browserLocalPersistence,
@@ -27,29 +36,6 @@ interface SubscriptionStatus {
   backupStatus: string;
 }
 
-interface CloudCountry {
-  id?: number;
-  title?: string;
-  name?: string;
-  flag?: string;
-  isVisited?: boolean;
-  updatedAt?: number;
-  selfie?: string;
-  selfieName?: string;
-}
-
-interface CloudCity {
-  id?: number;
-  parentId?: number;
-  name?: string;
-  month?: string;
-}
-
-interface CloudBackup {
-  countries: CloudCountry[];
-  cities: CloudCity[];
-}
-
 interface CloudPayload {
   countries?: CloudCountry[];
   cities?: CloudCity[];
@@ -61,7 +47,10 @@ interface CloudPayload {
 const SIGN_IN_PENDING_KEY = 'travelling.googleSignInPending';
 
 class AccountApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
     super(message);
   }
 }
@@ -84,7 +73,9 @@ async function requestApi<T>(
   const result: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message =
-      result && typeof result === 'object' && 'error' in result &&
+      result &&
+      typeof result === 'object' &&
+      'error' in result &&
       typeof result.error === 'string'
         ? result.error
         : 'Request failed.';
@@ -93,57 +84,12 @@ async function requestApi<T>(
   return result as T;
 }
 
-function normalize(value: string) {
-  return value.trim().normalize('NFKC').toLocaleLowerCase();
-}
-
-function localSignature(history: TravelHistory) {
-  const entries = Object.values(history)
-    .filter((record) => record.isVisited || record.cities.length > 0)
-    .map((record) => ({
-      name: normalize(record.countryName),
-      visited: record.isVisited,
-      cities: record.cities
-        .map((city) => `${normalize(city.name)}|${city.month}`)
-        .sort(),
-    }))
-    .sort((first, second) => first.name.localeCompare(second.name));
-  return JSON.stringify(entries);
-}
-
-function cloudSignature(backup: CloudBackup) {
-  const countriesById = new Map<number, string>();
-  const entries = new Map<string, { name: string; visited: boolean; cities: string[] }>();
-  for (const country of backup.countries) {
-    const name = country.title || country.name || '';
-    if (!name) continue;
-    if (typeof country.id === 'number') countriesById.set(country.id, normalize(name));
-    entries.set(normalize(name), {
-      name: normalize(name),
-      visited: country.isVisited !== false,
-      cities: [],
-    });
-  }
-  for (const city of backup.cities) {
-    if (typeof city.parentId !== 'number') continue;
-    const parentName = countriesById.get(city.parentId);
-    if (!parentName) continue;
-    const entry = entries.get(parentName);
-    if (entry) entry.cities.push(`${normalize(city.name || '')}|${city.month || ''}`);
-  }
-  return JSON.stringify(
-    Array.from(entries.values())
-      .filter((entry) => entry.visited || entry.cities.length > 0)
-      .map((entry) => ({ ...entry, cities: entry.cities.sort() }))
-      .sort((first, second) => first.name.localeCompare(second.name)),
-  );
-}
-
 function getCloudSelfiePath(country: CloudCountry): string | undefined {
   const selfieName = country.selfieName;
   if (
     typeof selfieName === 'string' &&
-    (/^\d{1,20}$/.test(selfieName) || /^[A-Za-z0-9_-]+\.(jpg|png|webp)$/.test(selfieName))
+    (/^\d{1,20}$/.test(selfieName) ||
+      /^[A-Za-z0-9_-]+\.(jpg|png|webp)$/.test(selfieName))
   ) {
     return `selfies/${selfieName}`;
   }
@@ -156,7 +102,9 @@ function getCloudSelfiePath(country: CloudCountry): string | undefined {
   if (typeof country.selfie === 'string') {
     try {
       const selfieUrl = new URL(country.selfie);
-      const storageObject = decodeURIComponent(selfieUrl.pathname.split('/o/')[1] || '');
+      const storageObject = decodeURIComponent(
+        selfieUrl.pathname.split('/o/')[1] || '',
+      );
       if (
         selfieUrl.protocol === 'https:' &&
         selfieUrl.hostname === 'firebasestorage.googleapis.com' &&
@@ -174,29 +122,40 @@ function getCloudSelfiePath(country: CloudCountry): string | undefined {
 export default function AccountPage() {
   const { language, t } = useAppLanguage();
   const firebaseConfigured = Boolean(process.env.NEXT_PUBLIC_FIREBASE_API_KEY);
-  const { data: countries } = useSWR<Country[]>('all-countries', CountryApi.getCountries);
+  const { data: countries } = useSWR<Country[]>(
+    'all-countries',
+    CountryApi.getCountries,
+  );
   const { history, ready, storageError, replaceHistory } = useTravelTracker();
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [subscription, setSubscription] = useState<SubscriptionStatus | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionStatus | null>(
+    null,
+  );
   const [cloudBackup, setCloudBackup] = useState<CloudBackup | null>(null);
-  const [status, setStatus] = useState<'idle' | 'loading' | 'error' | 'success'>('idle');
+  const [status, setStatus] = useState<
+    'idle' | 'loading' | 'error' | 'success'
+  >('idle');
   const [message, setMessage] = useState('');
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthReady(true);
-      if (currentUser) {
-        window.sessionStorage.removeItem(SIGN_IN_PENDING_KEY);
-        setStatus((current) => current === 'loading' ? 'idle' : current);
-        setMessage('');
-      }
-    }, (error) => {
-      setAuthReady(true);
-      setStatus('error');
-      setMessage(error.message || t('accountSignInError'));
-    });
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (currentUser) => {
+        setUser(currentUser);
+        setAuthReady(true);
+        if (currentUser) {
+          window.sessionStorage.removeItem(SIGN_IN_PENDING_KEY);
+          setStatus((current) => (current === 'loading' ? 'idle' : current));
+          setMessage('');
+        }
+      },
+      (error) => {
+        setAuthReady(true);
+        setStatus('error');
+        setMessage(error.message || t('accountSignInError'));
+      },
+    );
     void getRedirectResult(auth)
       .then((result) => {
         if (result?.user) {
@@ -216,7 +175,9 @@ export default function AccountPage() {
       })
       .catch((error: unknown) => {
         setStatus('error');
-        setMessage(error instanceof Error ? error.message : t('accountSignInError'));
+        setMessage(
+          error instanceof Error ? error.message : t('accountSignInError'),
+        );
       });
     return () => unsubscribe();
   }, [t]);
@@ -276,7 +237,8 @@ export default function AccountPage() {
   const cloudCityCount = cloudBackup?.cities.length || 0;
   const hasLocalData = localRecords.length > 0;
   const hasCloudData = Boolean(
-    cloudBackup && (cloudBackup.countries.length > 0 || cloudBackup.cities.length > 0),
+    cloudBackup &&
+      (cloudBackup.countries.length > 0 || cloudBackup.cities.length > 0),
   );
   const hasConflict = Boolean(
     hasLocalData &&
@@ -300,7 +262,9 @@ export default function AccountPage() {
     } catch (error) {
       window.sessionStorage.removeItem(SIGN_IN_PENDING_KEY);
       setStatus('error');
-      setMessage(error instanceof Error ? error.message : t('accountSignInError'));
+      setMessage(
+        error instanceof Error ? error.message : t('accountSignInError'),
+      );
     }
   };
 
@@ -309,7 +273,9 @@ export default function AccountPage() {
       await signOut(auth);
     } catch (error) {
       setStatus('error');
-      setMessage(error instanceof Error ? error.message : t('cloudUnavailable'));
+      setMessage(
+        error instanceof Error ? error.message : t('cloudUnavailable'),
+      );
     }
   };
 
@@ -318,17 +284,24 @@ export default function AccountPage() {
     setStatus('loading');
     setMessage('');
     try {
-      await requestApi<{ allowed: boolean }>('/api/sync/authorize-migration', user, 'POST', {});
+      await requestApi<{ allowed: boolean }>(
+        '/api/sync/authorize-migration',
+        user,
+        'POST',
+        {},
+      );
       setMessage(t('migrationReady'));
       setStatus('success');
       await loadCloudState();
     } catch (error) {
       setStatus('error');
-      setMessage(error instanceof Error ? error.message : t('cloudUnavailable'));
+      setMessage(
+        error instanceof Error ? error.message : t('cloudUnavailable'),
+      );
     }
   };
 
-  const backUpLocalHistory = async () => {
+  const backUpLocalHistory = useCallback(async () => {
     if (!user || !subscription?.active) return;
     setStatus('loading');
     setMessage('');
@@ -358,7 +331,12 @@ export default function AccountPage() {
           })),
         ),
       };
-      const result = await requestApi<CloudPayload>('/api/sync/data', user, 'POST', payload);
+      const result = await requestApi<CloudPayload>(
+        '/api/sync/data',
+        user,
+        'POST',
+        payload,
+      );
       setCloudBackup({
         countries: Array.isArray(result.countries) ? result.countries : [],
         cities: Array.isArray(result.cities) ? result.cities : [],
@@ -368,18 +346,23 @@ export default function AccountPage() {
       await loadCloudState();
     } catch (error) {
       setStatus('error');
-      setMessage(error instanceof Error ? error.message : t('cloudUnavailable'));
+      setMessage(
+        error instanceof Error ? error.message : t('cloudUnavailable'),
+      );
     }
-  };
+  }, [user, subscription?.active, localRecords, t, loadCloudState]);
 
-  const restoreCloudHistory = () => {
+  const restoreCloudHistory = useCallback(() => {
     if (!cloudBackup || !countries) return;
     const byName = new Map<string, Country>();
     for (const country of countries) {
       byName.set(normalize(country.name.common), country);
       byName.set(normalize(country.name.official), country);
     }
-    const matched = new Map<number, { country: Country; record: TravelRecord }>();
+    const matched = new Map<
+      number,
+      { country: Country; record: TravelRecord }
+    >();
     let ignored = 0;
     for (const cloudCountry of cloudBackup.countries) {
       const name = cloudCountry.title || cloudCountry.name || '';
@@ -389,7 +372,10 @@ export default function AccountPage() {
         continue;
       }
       const code = country.cca3 || country.name.common.toLowerCase();
-      const id = typeof cloudCountry.id === 'number' ? cloudCountry.id : matched.size + 1;
+      const id =
+        typeof cloudCountry.id === 'number'
+          ? cloudCountry.id
+          : matched.size + 1;
       matched.set(id, {
         country,
         record: {
@@ -404,24 +390,31 @@ export default function AccountPage() {
     }
 
     for (const cloudCity of cloudBackup.cities) {
-      const parent = typeof cloudCity.parentId === 'number'
-        ? matched.get(cloudCity.parentId)
-        : undefined;
+      const parent =
+        typeof cloudCity.parentId === 'number'
+          ? matched.get(cloudCity.parentId)
+          : undefined;
       if (!parent) {
         ignored += 1;
         continue;
       }
       parent.record.cities.push({
-        id: String(cloudCity.id || (globalThis.crypto?.randomUUID?.() ?? Date.now())),
+        id: String(
+          cloudCity.id || (globalThis.crypto?.randomUUID?.() ?? Date.now()),
+        ),
         name: cloudCity.name || '',
         month: cloudCity.month || '',
       });
     }
     const restored: TravelHistory = {};
     for (const { record } of Array.from(matched.values())) {
-      if (record.isVisited || record.cities.length > 0) restored[record.countryCode] = record;
+      if (record.isVisited || record.cities.length > 0)
+        restored[record.countryCode] = record;
     }
-    if (Object.keys(restored).length === 0 && cloudBackup.countries.length > 0) {
+    if (
+      Object.keys(restored).length === 0 &&
+      cloudBackup.countries.length > 0
+    ) {
       setStatus('error');
       setMessage(t('noRestoreCountries'));
       return;
@@ -429,11 +422,59 @@ export default function AccountPage() {
     replaceHistory(restored);
     setMessage(
       ignored > 0
-        ? `${t('restoreSuccess')} ${t('skippedRecords').replace('{count}', String(ignored))}`
+        ? `${t('restoreSuccess')} ${t('skippedRecords').replace(
+            '{count}',
+            String(ignored),
+          )}`
         : t('restoreSuccess'),
     );
     setStatus('success');
-  };
+  }, [cloudBackup, countries, replaceHistory, t]);
+
+  const autoSyncAttemptedKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!user) {
+      autoSyncAttemptedKeyRef.current = '';
+      return;
+    }
+
+    if (!ready || !cloudBackup || !countries || status !== 'idle') return;
+
+    const currentLocalSignature = localSignature(history);
+    const currentCloudSignature = cloudSignature(cloudBackup);
+    const syncKey = `${user.uid}:${currentLocalSignature}:${currentCloudSignature}`;
+
+    if (autoSyncAttemptedKeyRef.current === syncKey) return;
+
+    const action = determineAutoSyncAction({
+      hasLocalData,
+      hasCloudData,
+      hasConflict,
+      isSubscriptionActive: Boolean(subscription?.active),
+    });
+
+    if (action === 'RESTORE') {
+      autoSyncAttemptedKeyRef.current = syncKey;
+      restoreCloudHistory();
+    } else if (action === 'BACKUP') {
+      autoSyncAttemptedKeyRef.current = syncKey;
+      void backUpLocalHistory();
+    }
+  }, [
+    user,
+    ready,
+    cloudBackup,
+    countries,
+    status,
+    history,
+    subscription?.active,
+    hasLocalData,
+    hasCloudData,
+    hasConflict,
+    restoreCloudHistory,
+    backUpLocalHistory,
+  ]);
 
   const backupUpdated = useMemo(() => {
     const value = cloudBackup?.countries.reduce(
@@ -451,7 +492,11 @@ export default function AccountPage() {
   return (
     <div className={styles.page}>
       <header className={styles.heading}>
-        <span>{t('appName').toLocaleUpperCase(language === 'uk' ? 'uk-UA' : 'en-US')}</span>
+        <span>
+          {t('appName').toLocaleUpperCase(
+            language === 'uk' ? 'uk-UA' : 'en-US',
+          )}
+        </span>
         <h1>{t('accountTitle')}</h1>
         <p>{t('accountDescription')}</p>
       </header>
@@ -462,7 +507,12 @@ export default function AccountPage() {
         ) : !user ? (
           <>
             <p>{t('signInRequired')}</p>
-            <button type="button" className={styles.primary} onClick={signIn} disabled={isWorking}>
+            <button
+              type="button"
+              className={styles.primary}
+              onClick={signIn}
+              disabled={isWorking}
+            >
               {t('signInGoogle')}
             </button>
           </>
@@ -471,12 +521,21 @@ export default function AccountPage() {
             <div className={styles.accountRow}>
               <div>
                 {user.photoURL ? (
-                  // Google-hosted profile images are provided directly by Firebase Auth.
+                  // Google-hosted profile images are provided directly by
+                  // Firebase Auth.
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img className={styles.avatar} src={user.photoURL} alt="" referrerPolicy="no-referrer" />
+                  <img
+                    className={styles.avatar}
+                    src={user.photoURL}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                  />
                 ) : (
                   <span className={styles.avatarFallback} aria-hidden="true">
-                    {(user.displayName || user.email || '?').trim().charAt(0).toUpperCase()}
+                    {(user.displayName || user.email || '?')
+                      .trim()
+                      .charAt(0)
+                      .toUpperCase()}
                   </span>
                 )}
               </div>
@@ -497,15 +556,22 @@ export default function AccountPage() {
             <div className={styles.statusGrid}>
               <div>
                 <span>{t('subscription')}</span>
-                <strong className={subscription?.active ? styles.good : styles.neutral}>
-                  {subscription?.active ? t('subscriptionActive') : t('subscriptionInactive')}
+                <strong
+                  className={
+                    subscription?.active ? styles.good : styles.neutral
+                  }
+                >
+                  {subscription?.active
+                    ? t('subscriptionActive')
+                    : t('subscriptionInactive')}
                 </strong>
                 <p>{t('subscriptionDetails')}</p>
                 {subscription && subscription.expiryTimeMs > 0 && (
                   <small>
-                    {new Intl.DateTimeFormat(language === 'uk' ? 'uk-UA' : 'en-US', { dateStyle: 'medium' }).format(
-                      subscription.expiryTimeMs,
-                    )}
+                    {new Intl.DateTimeFormat(
+                      language === 'uk' ? 'uk-UA' : 'en-US',
+                      { dateStyle: 'medium' },
+                    ).format(subscription.expiryTimeMs)}
                   </small>
                 )}
               </div>
@@ -531,18 +597,30 @@ export default function AccountPage() {
       {user && (
         <section className={styles.card}>
           <h2>{t('cloudStatus')}</h2>
-          {storageError && <p className={styles.error} role="alert">{t('storageError')}</p>}
+          {storageError && (
+            <p className={styles.error} role="alert">
+              {t('storageError')}
+            </p>
+          )}
           <div className={styles.countGrid}>
             <div>
               <span>{t('localCount')}</span>
-              <strong>{localRecords.length} / {localCityCount}</strong>
+              <strong>
+                {localRecords.length} / {localCityCount}
+              </strong>
             </div>
             <div>
               <span>{t('cloudCount')}</span>
-              <strong>{cloudBackup?.countries.length || 0} / {cloudCityCount}</strong>
+              <strong>
+                {cloudBackup?.countries.length || 0} / {cloudCityCount}
+              </strong>
             </div>
           </div>
-          {hasConflict && <p className={styles.warning} role="alert">{t('conflictWarning')}</p>}
+          {hasConflict && (
+            <p className={styles.warning} role="alert">
+              {t('conflictWarning')}
+            </p>
+          )}
           {subscription?.backupStatus === 'STAGED' && (
             <p className={styles.notice}>{t('migrationReady')}</p>
           )}
@@ -551,7 +629,13 @@ export default function AccountPage() {
               type="button"
               className={styles.primary}
               onClick={() => void backUpLocalHistory()}
-              disabled={isWorking || !ready || Boolean(storageError) || !subscription?.active || !hasLocalData}
+              disabled={
+                isWorking ||
+                !ready ||
+                Boolean(storageError) ||
+                !subscription?.active ||
+                !hasLocalData
+              }
             >
               {t('backupLocal')}
             </button>
@@ -559,7 +643,13 @@ export default function AccountPage() {
               type="button"
               className={styles.secondary}
               onClick={restoreCloudHistory}
-              disabled={isWorking || !ready || Boolean(storageError) || !cloudBackup || !countries}
+              disabled={
+                isWorking ||
+                !ready ||
+                Boolean(storageError) ||
+                !cloudBackup ||
+                !countries
+              }
             >
               {t('restoreCloud')}
             </button>
@@ -579,12 +669,17 @@ export default function AccountPage() {
 
       {status === 'loading' && <p className={styles.status}>{t('syncing')}</p>}
       {message && (
-        <p className={status === 'error' ? styles.error : styles.success} role="status">
+        <p
+          className={status === 'error' ? styles.error : styles.success}
+          role="status"
+        >
           {message}
         </p>
       )}
       <p className={styles.localNotice}>{t('localDataNote')}</p>
-      <Link href="/delete-account" className={styles.deleteLink}>{t('deleteAccount')}</Link>
+      <Link href="/delete-account" className={styles.deleteLink}>
+        {t('deleteAccount')}
+      </Link>
     </div>
   );
 }
