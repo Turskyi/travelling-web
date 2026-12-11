@@ -7,6 +7,7 @@ export interface TravellerSearchResult {
   displayName: string;
   shareCode: string;
   visitedCountryCount: number;
+  avatar?: string;
 }
 
 export function matchesSearchQuery(name: string, query: string): boolean {
@@ -84,6 +85,7 @@ export default async function handler(
           displayName,
           shareCode,
           visitedCountryCount,
+          avatar: typeof data.avatar === 'string' ? data.avatar : (typeof data.picture === 'string' ? data.picture : ''),
         });
       }
 
