@@ -15,6 +15,14 @@ const nextConfig = {
         protocol: 'https',
         hostname: 'play.google.com',
       },
+      {
+        protocol: 'https',
+        hostname: 'developer.apple.com',
+      },
+      {
+        protocol: 'https',
+        hostname: 'tools.applemediaservices.com',
+      },
     ],
   },
   async rewrites() {

@@ -23,6 +23,13 @@ export default function App({ Component, pageProps }: AppProps) {
 
 function AppShell({ children }: { children: ReactNode }) {
   const { language, setLanguage, t } = useAppLanguage();
+  const playStoreBadgeSrc =
+    language === 'uk'
+      ? 'https://play.google.com/intl/en_us/badges/static/images/badges/ua_badge_web_generic.png'
+      : 'https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png';
+  const appStoreBadgeSrc =
+    language === 'uk' ? '/app-store-badge-uk.svg' : '/app-store-badge-en.svg';
+
   return (
     <div className="app-shell">
       <header className="site-header">
@@ -44,7 +51,7 @@ function AppShell({ children }: { children: ReactNode }) {
               aria-label={t('freeAndroidApp')}
             >
               <Image
-                src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png"
+                src={playStoreBadgeSrc}
                 alt=""
                 width={140}
                 height={54}
@@ -60,7 +67,23 @@ function AppShell({ children }: { children: ReactNode }) {
               aria-label={t('proAndroidApp')}
             >
               <Image
-                src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png"
+                src={playStoreBadgeSrc}
+                alt=""
+                width={140}
+                height={54}
+              />
+            </a>
+          </div>
+          <div className="store-badge">
+            <span>{t('iosAppLabel')}</span>
+            <a
+              href="https://apps.apple.com/ca/app/travelling/id6837844424"
+              target="_blank"
+              rel="noreferrer"
+              aria-label={t('iosAppStore')}
+            >
+              <Image
+                src={appStoreBadgeSrc}
                 alt=""
                 width={140}
                 height={54}
