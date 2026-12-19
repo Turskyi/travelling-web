@@ -13,6 +13,13 @@ export default function App({ Component, pageProps }: AppProps) {
         <meta name="description" content="A personal travel tracker for countries and cities you have visited." />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="icon" href="/favicon.ico" />
+        <meta property="og:title" content="Travelling" />
+        <meta property="og:description" content="A personal travel tracker for countries and cities you have visited." />
+        <meta property="og:image" content="https://travelling.turskyi.com/travelling-og-1200x630.png" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:image" content="https://travelling.turskyi.com/travelling-og-1200x630.png" />
       </Head>
       <AppShell>
         <Component {...pageProps} />

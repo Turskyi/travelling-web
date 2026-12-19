@@ -129,6 +129,11 @@ export const translations = {
     noVisitedCountriesPublic: 'No visited countries shared yet.',
     loadingTravellers: 'Loading travellers…',
     travellersLoadError: 'Failed to load travellers. Please check your connection.',
+    aboutTitle: 'About Travelling',
+    aboutStory: 'Travelling started during my immigration to Canada, when I constantly had to list every country I had visited, with dates. I made the app I needed then: a simple record of the countries and cities you have explored. Illustrations by my sister, Anna Turska.',
+    heroIllustrationAlt: 'Watercolour illustration of a traveler by Anna Turska',
+    aboutIllustrationAlt: 'Travelling app feature graphic by Anna Turska',
+    emptyStateIllustrationAlt: 'Travelling app icon',
   },
   uk: {
     appName: 'Подорожі',
@@ -257,5 +262,10 @@ export const translations = {
     noVisitedCountriesPublic: 'Ще немає відкритих відвіданих країн.',
     loadingTravellers: 'Завантаження мандрівників…',
     travellersLoadError: 'Не вдалося завантажити мандрівників. Перевірте мережеве з’єднання.',
+    aboutTitle: 'Про Travelling',
+    aboutStory: 'Travelling почався під час моєї імміграції до Канади, коли мені постійно доводилося перелічувати всі країни, які я відвідав, із датами. Я зробив застосунок, який був потрібен мені тоді: простий запис країн і міст, які ви відвідали. Ілюстрації моєї сестри, Анни Турської.',
+    heroIllustrationAlt: 'Акварельна ілюстрація мандрівника від Анни Турської',
+    aboutIllustrationAlt: 'Графічний банер застосунку Travelling від Анни Турської',
+    emptyStateIllustrationAlt: 'Іконка застосунку Travelling',
   },
 } satisfies Record<Language, Record<string, string>>;

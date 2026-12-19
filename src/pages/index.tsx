@@ -65,10 +65,22 @@ export default function Home() {
   return (
     <div className={styles.page}>
       <section className={styles.hero}>
-        <div className={styles.heroCopy}>
-          <span className={styles.eyebrow}>{t('travelJournal')}</span>
-          <h1>{t('title')}</h1>
-          <p>{t('subtitle')}</p>
+        <div className={styles.heroMain}>
+          <div className={styles.heroCopy}>
+            <span className={styles.eyebrow}>{t('travelJournal')}</span>
+            <h1>{t('title')}</h1>
+            <p>{t('subtitle')}</p>
+          </div>
+          <div className={`${styles.postcardFrame} ${styles.heroPostcard}`}>
+            <Image
+              src="/travelling-traveler-banner-1280x720.jpg"
+              alt={t('heroIllustrationAlt')}
+              width={1280}
+              height={720}
+              className={styles.postcardImage}
+              priority
+            />
+          </div>
         </div>
         <div className={styles.progressCard} aria-label={`${progress}%`}>
           <div
@@ -155,7 +167,20 @@ export default function Home() {
         )}
         {!error && isLoading && <p className={styles.status}>{t('loadingCountries')}</p>}
         {!error && !isLoading && visibleCountries.length === 0 && (
-          <p className={styles.emptyState}>{t('noCountries')}</p>
+          <div className={styles.emptyStateContainer}>
+            {visitedCount === 0 && (
+              <div className={`${styles.postcardFrame} ${styles.emptyStatePostcard}`}>
+                <Image
+                  src="/android-chrome-512x512.png"
+                  alt={t('emptyStateIllustrationAlt')}
+                  width={512}
+                  height={512}
+                  className={styles.postcardImage}
+                />
+              </div>
+            )}
+            <p className={styles.emptyState}>{t('noCountries')}</p>
+          </div>
         )}
         {countries && visibleCountries.length > 0 && (
           <div className={styles.countryGrid}>
@@ -200,6 +225,25 @@ export default function Home() {
           </div>
         )}
         {!ready && <span className={styles.visuallyHidden} aria-live="polite">Loading saved history</span>}
+      </section>
+
+      <section className={styles.aboutSection} aria-labelledby="about-heading">
+        <div className={styles.aboutContent}>
+          <div className={`${styles.postcardFrame} ${styles.aboutPostcard}`}>
+            <Image
+              src="/travelling-og-1200x630.png"
+              alt={t('aboutIllustrationAlt')}
+              width={1200}
+              height={630}
+              className={styles.postcardImage}
+              sizes="(max-width: 768px) 100vw, 480px"
+            />
+          </div>
+          <div className={styles.aboutText}>
+            <h2 id="about-heading">{t('aboutTitle')}</h2>
+            <p>{t('aboutStory')}</p>
+          </div>
+        </div>
       </section>
     </div>
   );
